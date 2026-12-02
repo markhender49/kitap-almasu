@@ -123,7 +123,8 @@ def register(data:Registration,s=Depends(session)):
         s.commit()
     except IntegrityError:
         raise HTTPException(409,"Имя занято")
-    return {"name":data.name}
+    access_token=jwt.encode({"sub":data.name,"exp":datetime.now(timezone.utc)+timedelta(hours=8)},key,algorithm="HS256")
+    return {"name":data.name,"access_token":access_token,"token_type":"bearer"}
 
 @app.post("/api/token")
 def login(form=Depends(OAuth2PasswordRequestForm),s=Depends(session)):

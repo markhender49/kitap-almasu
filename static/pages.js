@@ -38,7 +38,7 @@ async function account(){
  if(me)return editProfile()
  const reg=location.search==='?register'
  main.innerHTML=title(reg?t('Регистрация','Тіркелу'):t('Вход','Кіру'))+form(field(t('Имя','Аты'),'<input name="name" required>')+field(t('Пароль','Құпиясөз'),'<input type="password" name="password" required>')+(reg?field(t('Город','Қала'),citySelect()):''),reg?t('Зарегистрироваться','Тіркелу'):t('Войти','Кіру'))+link(reg?'/account':'/account?register',reg?t('У меня есть аккаунт','Аккаунтым бар'):t('Создать аккаунт','Аккаунт ашу'))
- onForm(async d=>{if(reg)await api('/api/register','POST',d);sessionStorage.token=(await api('/api/token','POST',new URLSearchParams({username:d.name,password:d.password}))).access_token;location.href='/catalog'})
+ onForm(async d=>{if(reg){const created=await api('/api/register','POST',d);sessionStorage.token=created.access_token}else{sessionStorage.token=(await api('/api/token','POST',new URLSearchParams({username:d.name,password:d.password}))).access_token}location.href='/catalog'})
 }
 const cities='Алматы Астана Шымкент Қарағанды Ақтөбе Тараз Павлодар Өскемен Семей Атырау Ақтау Қостанай Қызылорда Орал Түркістан Петропавл Көкшетау Талдықорған'.split(' ')
 function citySelect(value){return '<select required name="city"><option value="">'+t('Выберите город','Қаланы таңдаңыз')+'</option>'+options(cities,value)+'</select>'}
