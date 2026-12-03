@@ -5,21 +5,31 @@ const labels={'/catalog':t('Каталог','Каталог'),'/exchanges':t('М
 const link=(url,label)=>'<a href="'+url+'">'+esc(label)+'</a>'
 const library=t('Вавилонская библиотека','Вавилон кітапханасы')
 $('.brand').textContent=document.title=library
-document.querySelector('nav a[href="'+location.pathname+'"]')?.setAttribute('aria-current','page')
+
 document.documentElement.lang=kk?'kk':'ru'
 $('nav').innerHTML=Object.entries(labels).map(([url,l])=>link(url,l)).join('')
+document.querySelector('nav a[href="'+location.pathname+'"]')?.setAttribute('aria-current','page')
 $('#lang').textContent=kk?'Русский':'Қазақша'
 $('#lang').onclick=()=>{localStorage.locale=kk?'ru':'kk';location.reload()}
 const old={'#offers':'/exchanges','#catalog':'/catalog','#how':'/guide','#community':'/community'}
 if(old[location.hash])location.replace(old[location.hash])
-let me=null, fav=new Set(JSON.parse(localStorage.kitapWishes||'[]'))
+let savedFavorites=[]
+try{savedFavorites=JSON.parse(localStorage.kitapWishes||'[]')}catch{}
+let me=null, fav=new Set(Array.isArray(savedFavorites)?savedFavorites:[])
 async function api(url,method='GET',body){
  const headers={},opts={method,headers}
  if(sessionStorage.token)headers.Authorization='Bearer '+sessionStorage.token
  if(body instanceof URLSearchParams)opts.body=body
  else if(body){headers['Content-Type']='application/json';opts.body=JSON.stringify(body)}
- const r=await fetch(url,opts)
- if(!r.ok)throw Error(({401:t('Проверьте имя и пароль или войдите повторно','Аты-жөніңіз бен құпиясөзді тексеріңіз'),403:t('Недостаточно прав','Рұқсат жоқ'),409:t('Действие недоступно. Проверьте имя или статус книги','Әрекет қолжетімсіз. Атын немесе кітап күйін тексеріңіз'),422:t('Проверьте поля формы и формат фото','Өрістер мен сурет пішімін тексеріңіз')})[r.status]||t('Страница недоступна','Бет қолжетімсіз'))
+ let r
+ try{r=await fetch(url,opts)}catch{throw Error(t('Нет связи с сервером. Проверьте подключение и запуск сайта.','Сервермен байланыс жоқ. Қосылымды тексеріңіз.'))}
+ if(!r.ok){
+  const payload=await r.json().catch(()=>({}))
+  const fallback=({401:t('Неверный логин или пароль.','Логин немесе құпиясөз қате.'),403:t('Недостаточно прав.','Рұқсат жоқ.'),409:t('Действие недоступно.','Әрекет қолжетімсіз.'),422:t('Проверьте поля формы. Пароль должен содержать от 8 символов.','Өрістерді тексеріңіз. Құпиясөз кемінде 8 таңбадан тұруы керек.')})[r.status]||t('Не удалось выполнить запрос. Попробуйте ещё раз.','Сұрау орындалмады. Қайталап көріңіз.')
+  const error=Error(!kk&&typeof payload.detail==='string'?payload.detail:fallback)
+  error.status=r.status
+  throw error
+ }
  return r.json()
 }
 function notice(e){$('#notice').textContent=e.message;setTimeout(()=>$('#notice').textContent='',5000)}
@@ -29,15 +39,16 @@ const mapValues={'Қазақша':['Казахский','Қазақша'],'Ру�
 const local=v=>mapValues[v]?t(...mapValues[v]):v
 const options=(values,selected)=>values.map(v=>'<option value="'+esc(v)+'" '+(v===selected?'selected':'')+'>'+esc(local(v))+'</option>').join('')
 const cover=b=>'<div class="cover">'+(b.photo?'<img alt="'+esc(b.title)+'" src="'+esc(b.photo)+'">':'<span class="jacket hue-'+(b.id%4)+'"><small>'+esc(b.author)+'</small><b>'+esc(b.title)+'</b><i>❖</i></span>')+'</div>'
-const cards=rows=>'<div class="grid">'+rows.map(b=>'<section class="card"><a href="/books/'+b.id+'">'+cover(b)+'<h3>'+esc(b.title)+'</h3></a><p>'+esc(b.author)+'</p><small>'+esc(b.city)+' · '+esc(local(b.condition))+'</small></section>').join('')+'</div>'
+const cards=rows=>rows.length?'<div class="grid">'+rows.map(b=>'<section class="card"><a href="/books/'+b.id+'">'+cover(b)+'<div class="book-meta"><span>'+esc(local(b.genre))+'</span><span>'+esc(b.city)+'</span></div><h3>'+esc(b.title)+'</h3></a><p>'+esc(b.author)+'</p><div class="card-bottom"><small>'+esc(b.owner)+'</small><span class="rating">'+(b.owner_reviews?'★ '+Number(b.owner_rating).toFixed(1):t('Новый читатель','Жаңа оқырман'))+'</span></div></section>').join('')+'</div>':'<section class="empty"><h2>'+t('Здесь пока нет книг','Әзірге кітап жоқ')+'</h2><p>'+t('Измените фильтры или добавьте свой экземпляр.','Сүзгілерді өзгертіңіз немесе кітабыңызды қосыңыз.')+'</p>'+link('/publish',labels['/publish'])+'</section>'
+
 const loginLink=()=>link('/account',t('Войти в аккаунт','Аккаунтқа кіру'))
 function field(label,input){return '<label>'+esc(label)+input+'</label>'}
 function form(html,submit){return '<form>'+html+'<button class="primary">'+esc(submit)+'</button></form>'}
-function onForm(fn){$('form').onsubmit=async e=>{e.preventDefault();const btn=e.submitter;btn.disabled=true;try{await fn(Object.fromEntries(new FormData(e.target)))}catch(err){notice(err)}finally{btn.disabled=false}}}
+function onForm(fn){$('form').onsubmit=async e=>{e.preventDefault();const btn=e.submitter||e.target.querySelector('button');if(btn.disabled)return;btn.disabled=true;try{await fn(Object.fromEntries(new FormData(e.target)))}catch(err){notice(err)}finally{btn.disabled=false}}}
 async function account(){
- if(me)return editProfile()
- const reg=location.search==='?register'
- main.innerHTML=title(reg?t('Регистрация','Тіркелу'):t('Вход','Кіру'))+form(field(t('Имя','Аты'),'<input name="name" required>')+field(t('Пароль','Құпиясөз'),'<input type="password" name="password" required>')+(reg?field(t('Город','Қала'),citySelect()):''),reg?t('Зарегистрироваться','Тіркелу'):t('Войти','Кіру'))+link(reg?'/account':'/account?register',reg?t('У меня есть аккаунт','Аккаунтым бар'):t('Создать аккаунт','Аккаунт ашу'))
+ if(me){await editProfile();await accountDashboard();return}
+ const reg=new URLSearchParams(location.search).has('register')
+ main.innerHTML=title(reg?t('Регистрация','Тіркелу'):t('Вход','Кіру'))+form(field(t('Имя','Аты'),'<input name="name" autocomplete="username" minlength="2" maxlength="60" required>')+field(t('Пароль','Құпиясөз'),'<input type="password" name="password" autocomplete="'+(reg?'new-password':'current-password')+'" '+(reg?'minlength="8" maxlength="72"':'')+' required>')+(reg?field(t('Город','Қала'),citySelect()):''),reg?t('Зарегистрироваться','Тіркелу'):t('Войти','Кіру'))+link(reg?'/account':'/account?register',reg?t('У меня есть аккаунт','Аккаунтым бар'):t('Создать аккаунт','Аккаунт ашу'))
  onForm(async d=>{if(reg){const created=await api('/api/register','POST',d);sessionStorage.token=created.access_token}else{sessionStorage.token=(await api('/api/token','POST',new URLSearchParams({username:d.name,password:d.password}))).access_token}location.href='/catalog'})
 }
 const cities='Алматы Астана Шымкент Қарағанды Ақтөбе Тараз Павлодар Өскемен Семей Атырау Ақтау Қостанай Қызылорда Орал Түркістан Петропавл Көкшетау Талдықорған'.split(' ')
@@ -49,6 +60,7 @@ async function publish(){
  main.innerHTML=title(id?t('Редактировать книгу','Кітапты өңдеу'):labels['/publish'])+form(Object.entries(names).map(([k,l])=>field(l,k==='city'?citySelect(b.city):'<input required name="'+k+'" value="'+esc(b[k])+'">')).join('')+
  [['genre',t('Жанр','Жанр'),genres],['condition',t('Состояние','Күйі'),['Жақсы','Өте жақсы','Қанағаттанарлық']],['language',t('Язык книги','Кітап тілі'),['Қазақша','Русский','English']]].map(([k,l,vs])=>field(l,'<select name="'+k+'">'+options(vs,b[k])+'</select>')).join('')+
  field(t('Описание экземпляра','Дананың сипаттамасы'),'<textarea name="description">'+esc(b.description)+'</textarea>')+field(t('Какие книги хотите взамен? По одному названию в строке','Қандай кітаптарға айырбастайсыз? Әр атауды жеке жолға жазыңыз'),'<textarea name="wanted">'+esc((b.wanted||[]).join('\n'))+'</textarea>')+field(t('Фото вашего экземпляра · до 5 МБ','Кітаптың фотосы · 5 МБ дейін'),'<input type="file" accept="image/jpeg,image/png,image/webp" id="photo">'),t('Сохранить','Сақтау'))
+ if(b.photo)$('form').insertAdjacentHTML('beforeend','<p class="muted">'+t('Текущее фото сохранится. Выберите файл, чтобы заменить его.','Ағымдағы фото сақталады. Оны ауыстыру үшін файл таңдаңыз.')+'</p><img style="max-height:160px;max-width:100%" src="'+esc(b.photo)+'" alt="'+esc(b.title)+'">')
  onForm(async d=>{d.wanted=[...new Set(d.wanted.split('\n').map(v=>v.trim()).filter(Boolean))];const f=$('#photo').files[0];if(f){if(f.size>5*1000*1000)throw Error(t('Фото больше 5 МБ','Фото 5 МБ-тан үлкен'));d.photo=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.onerror=reject;reader.readAsDataURL(f)})}const saved=await api('/api/books'+(id?'/'+Number(id):''),id?'PUT':'POST',d);location.href='/books/'+saved.id})
 }
 async function detail(){
@@ -56,7 +68,7 @@ async function detail(){
  main.innerHTML=link('/catalog',labels['/catalog'])+'<div class="detail">'+cover(b)+'<section>'+title(b.title)+'<h2>'+esc(b.author)+'</h2><p>'+[b.genre,b.language,b.condition].map(x=>esc(local(x))).join(' · ')+'</p><p>'+esc(b.description)+'</p><p>'+esc(b.owner)+' · '+esc(b.city)+' · '+(b.owner_reviews?'★ '+Number(b.owner_rating).toFixed(1)+' ('+b.owner_reviews+')':t('Без оценок','Бағасы жоқ'))+'</p><h3>'+t('Владелец ищет','Иесі іздейтін кітаптар')+'</h3><p>'+esc(b.wanted.join(', ')||t('Рассмотрит ваши предложения','Ұсыныстарды қарастырады'))+'</p><button id="fav"></button></section></div>'
  function favLabel(){$('#fav').textContent=fav.has(b.id)?t('Удалить из избранного','Таңдаулылардан алып тастау'):labels['/favorites']+' +'}
  favLabel();$('#fav').onclick=()=>{fav.has(b.id)?fav.delete(b.id):fav.add(b.id);localStorage.kitapWishes=JSON.stringify([...fav]);favLabel()}
- if(me?.role==='admin')main.insertAdjacentHTML('beforeend','<p>'+link('/publish?edit='+b.id,t('Редактировать','Өңдеу'))+' <button id="del">'+t('Удалить','Жою')+'</button></p>')
+ if(me&&(me.role==='admin'||me.name===b.owner)&&b.status==='available')main.insertAdjacentHTML('beforeend','<p>'+link('/publish?edit='+b.id,t('Редактировать','Өңдеу'))+' <button id="del">'+t('Удалить','Жою')+'</button></p>')
  if($('#del'))$('#del').onclick=async()=>{if(confirm(t('Удалить книгу?','Кітапты жою керек пе?'))){await api('/api/books/'+b.id,'DELETE');location.href='/catalog'}}
  if(!me){main.insertAdjacentHTML('beforeend',loginLink());return}
  if(b.owner===me.name||b.status!=='available')return
@@ -76,15 +88,24 @@ async function exchanges(){
  main.insertAdjacentHTML('beforeend','<article class="deal"><header><strong>'+ (owner?t('Входящая заявка','Кіріс өтінім'):t('Исходящая заявка','Шығыс өтінім'))+'</strong><span>'+status+'</span></header><div class="pair"><div><small>'+esc(o.requester)+'</small><h3>'+esc(o.offer)+'</h3></div><b>⇄</b><div><small>'+esc(o.owner)+'</small><h3>'+esc(o.book_title)+'</h3></div></div>'+(o.message?'<blockquote>'+esc(o.message)+'</blockquote>':'')+(['accepted','completed'].includes(o.status)?'<ul>'+receipt(o.owner,o.owner_ok)+receipt(o.requester,o.sender_ok)+'</ul>':'')+(o.status==='accepted'&&!(owner?o.owner_ok:o.sender_ok)?'<button class="primary" data-confirm="'+o.id+'">'+t('Я получил(а) книгу','Кітапты алдым')+'</button>':'')+(owner&&o.status==='pending'?['accepted','rejected'].map((s,i)=>'<button data-id="'+o.id+'" data-state="'+s+'">'+[t('Принять','Қабылдау'),t('Отклонить','Бас тарту')][i]+'</button>').join(' '):'')+(o.status==='completed'?reviewForm(o.id):'')+'</article>')
  }
  if(!rows.length)main.insertAdjacentHTML('beforeend','<p>'+t('Пока нет заявок','Әзірге өтінім жоқ')+'</p>')
- main.onclick=async e=>{if(e.target.dataset.confirm){await api('/api/requests/'+e.target.dataset.confirm+'/confirm','POST');notice(new Error(t('Подтверждение сохранено','Растау сақталды')));await exchanges();await showMatches()}if(e.target.dataset.state){await api('/api/requests/'+e.target.dataset.id+'?status='+e.target.dataset.state,'PATCH');await exchanges();await showMatches()}}
+ main.onclick=async e=>{
+  const button=e.target.closest('button[data-confirm],button[data-state]')
+  if(!button||button.disabled)return
+  button.disabled=true
+  try{
+   if(button.dataset.confirm)await api('/api/requests/'+button.dataset.confirm+'/confirm','POST')
+   else await api('/api/requests/'+button.dataset.id+'?status='+button.dataset.state,'PATCH')
+   await exchanges();await showMatches()
+  }catch(error){notice(error);button.disabled=false}
+ }
 }
 async function catalog(){
  const p=new URLSearchParams(location.search),page=Math.max(1,Number(p.get('page'))||1),genres=await api('/api/categories')
  main.innerHTML=title(labels['/catalog'])+'<form class="bar" action="/catalog"><input name="q" aria-label="'+t('Поиск','Іздеу')+'" placeholder="'+t('Название или автор','Атауы немесе авторы')+'" value="'+esc(p.get('q'))+'">'+[['city',t('Все города','Барлық қала'),'Алматы Астана Шымкент Қарағанды Ақтөбе Тараз Павлодар Өскемен Семей Атырау Ақтау Қостанай Қызылорда Орал Түркістан Петропавл Көкшетау Талдықорған'.split(' ')],['genre',t('Все жанры','Барлық жанр'),genres],['language',t('Все языки','Барлық тіл'),['Русский','Қазақша','English']]].map(([k,l,v])=>'<select aria-label="'+l+'" name="'+k+'"><option value="">'+l+'</option>'+options(v,p.get(k))+'</select>').join('')+'<button>'+t('Найти','Іздеу')+'</button></form>'
  p.set('page',page);p.set('limit',12)
- const rows=await api('/api/books?'+p)
+ const [rows,summary]=await Promise.all([api('/api/books?'+p),api('/api/catalog-summary?'+p)])
  const pageLink=(n,label)=>{const q=new URLSearchParams(p);q.set('page',n);return link('/catalog?'+q,label)}
- main.insertAdjacentHTML('beforeend',cards(rows)+(rows.length?'':t('Книги не найдены','Кітаптар табылмады'))+'<div class="bar">'+(page>1?pageLink(page-1,t('Назад','Артқа')):'')+' '+page+' '+(rows.length===12?pageLink(page+1,t('Далее','Келесі')):'')+'</div>')
+ main.insertAdjacentHTML('beforeend','<p class="result-count">'+t('Найдено книг','Табылған кітаптар')+' · '+summary.total+'</p>'+cards(rows)+'<div class="bar">'+(page>1?pageLink(page-1,t('Назад','Артқа')):'')+' '+page+' '+(page*12<summary.total?pageLink(page+1,t('Далее','Келесі')):'')+'</div>')
 }
 async function community(){
  const geo=await (await fetch('/static/kazakhstan.json')).json()
@@ -94,15 +115,17 @@ async function community(){
  main.insertAdjacentHTML('beforeend','<section id=community><h2>'+t('Читатели Казахстана','Қазақстан оқырмандары')+'</h2><p>'+t('Профили читателей','Оқырман профильдері')+' · '+stats.readers+' &emsp; '+t('Города','Қалалар')+' · '+Object.keys(stats.cities).length+' &emsp; '+t('Доступные книги','Қолжетімді кітаптар')+' · '+stats.books+'</p>'+'<svg class="map" viewBox="-15 0 850 490" role="img" aria-label="'+t('Карта Казахстана','Қазақстан картасы')+'"><polygon points="'+points+'" fill="#dce7d8" stroke="#526f58"/>'+[['Алматы',76.9,43.24],['Астана',71.43,51.17],['Шымкент',69.59,42.32],['Ақтау',51.15,43.65],['Ақтөбе',57.17,50.28],['Семей',80.23,50.41]].map(([n,x,y])=>{const [cx,cy]=xy([x,y]);return '<a href="/catalog?city='+encodeURIComponent(n)+'"><circle cx="'+cx+'" cy="'+cy+'" r="5"/><text x="'+(cx+8)+'" y="'+cy+'">'+n+'</text></a>'}).join('')+'</svg><p>'+Object.entries(stats.cities).map(([city,n])=>link('/catalog?city='+encodeURIComponent(city),city+' · '+n)).join('　')+'</p><small>Natural Earth · world.geo.json</small></section>')
 }
 async function start(){
- if(sessionStorage.token){try{me=await api('/api/me')}catch{delete sessionStorage.token}}
+ if(sessionStorage.token){try{me=await api('/api/me')}catch(error){if(error.status===401)delete sessionStorage.token;else throw error}}
+ if(me?.role==='admin')$('nav').insertAdjacentHTML('beforeend',link('/admin',t('Управление','Басқару')))
+ document.querySelector('nav a[href="'+location.pathname+'"]')?.setAttribute('aria-current','page')
  const path=location.pathname
  if(path==='/community'){location.replace('/#community');return}
  if(path.startsWith('/books/')){await detail();await readerReviews();await passport();return}
  if(path==='/favorites'){main.innerHTML=title(labels[path]);const rows=await Promise.all([...fav].map(id=>api('/api/books/'+id).catch(()=>null)));main.insertAdjacentHTML('beforeend',cards(rows.filter(Boolean))+(rows.some(Boolean)?'':t('Сохраните книгу на её странице','Кітапты өз бетінен сақтаңыз')));return}
- const handler={'/account':account,'/publish':publish,'/exchanges':exchanges,'/catalog':catalog}[path]
+ const handler={'/account':account,'/publish':publish,'/exchanges':exchanges,'/catalog':catalog,'/admin':adminPanel}[path]
  if(handler){await handler();if(path==='/exchanges'&&me)await showMatches();return}
  if(path==='/guide'){guide();return}
- main.innerHTML='<section class="hero">'+title(library)+'<p>'+t('Обменивайтесь книгами с читателями своего города и следите за путешествием каждого экземпляра.','Өз қалаңыздағы оқырмандармен кітап алмасып, әр дананың жолын қадағалаңыз.')+'</p>'+'<a class="btn" href="/catalog">'+labels['/catalog']+' →</a></section><h2>'+t('Недавно добавленные','Жаңа қосылған кітаптар')+'</h2>'+cards(await api('/api/books?limit=4'))
+ main.innerHTML='<section class="hero"><div class="hero-copy"><p class="eyebrow">'+t('Книжное сообщество Казахстана','Қазақстанның кітап қауымдастығы')+'</p><h1>'+t('У каждой книги<br>есть продолжение.','Әр кітаптың<br>жалғасы бар.')+'</h1><p>'+t('Отпустите прочитанную историю — и найдите ту, которую давно искали. Обменивайтесь книгами с читателями рядом.','Оқылған кітапты бөлісіп, көптен іздеген шығармаңызды табыңыз. Жақын маңдағы оқырмандармен кітап алмасыңыз.')+'</p><div class="actions"><a class="btn" href="/catalog">'+t('Найти книгу','Кітап іздеу')+' ↗</a>'+link('/publish',t('Добавить свою','Өз кітабымды қосу'))+'</div></div><div class="hero-photo" role="img" aria-label="'+t('Читатель с книгой','Кітап оқып отырған оқырман')+'"></div></section><section class="intro-row"><h2>'+t('Прочитано вами.<br>Открыто для других.','Сіз оқыдыңыз.<br>Өзгелерге ұсыныңыз.')+'</h2><p>'+t('Выберите экземпляр, предложите обмен и подтвердите получение вместе с владельцем. Отзывы и паспорт книги помогут узнать её историю.','Дананы таңдап, айырбас ұсынып, иесімен бірге алғаныңызды растаңыз. Пікірлер мен кітап паспорты оның тарихын көрсетеді.')+'</p></section><div class="section-heading"><h2>'+t('На полке сообщества','Қауымдастық сөресінде')+'</h2>'+link('/catalog',t('Весь каталог ↗','Барлық кітаптар ↗'))+'</div>'+cards(await api('/api/books?limit=4'))
  await community();if(location.hash==='#community')document.getElementById('community').scrollIntoView()
 }
 async function showMatches(){
@@ -140,8 +163,25 @@ async function editProfile(){
  const p=await api('/api/profile/'+encodeURIComponent(me.name))
  main.innerHTML=title(labels['/account'])+'<a class="btn" href="/docs">'+t('API-центр · Открыть Swagger','API орталығы · Swagger ашу')+'</a><section class="profile">'+(p.avatar?'<img class="portrait" src="'+esc(p.avatar)+'">':'<b class="portrait">'+esc(p.display[0])+'</b>')+'<div><h2>'+esc(p.display)+'</h2><p>'+t('Логин','Логин')+' · '+esc(me.name)+' · '+(me.role==='admin'?t('Администратор','Әкімші'):t('Читатель','Оқырман'))+'</p>'+link('/exchanges',labels['/exchanges'])+' · '+link('/favorites',labels['/favorites'])+'</div></section>'+form(field(t('Отображаемое имя','Көрсетілетін аты'),'<input name="display" required maxlength="60" value="'+esc(p.display)+'">')+field(t('Фото профиля · до 5 МБ','Профиль фотосы · 5 МБ дейін'),'<input id="avatar" type="file" accept="image/jpeg,image/png,image/webp">'),t('Сохранить профиль','Профильді сақтау'))+'<p><button id="out">'+t('Выйти','Шығу')+'</button></p>'
  $('#out').onclick=()=>{delete sessionStorage.token;location.reload()}
- onForm(async d=>{const f=$('#avatar').files[0];if(f){if(f.size>5000000)throw Error(t('Фото больше 5 МБ','Фото 5 МБ-тан үлкен'));d.photo=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(f)})}await api('/api/profile','PUT',d);await editProfile()})
+ onForm(async d=>{const f=$('#avatar').files[0];if(f){if(f.size>5000000)throw Error(t('Фото больше 5 МБ','Фото 5 МБ-тан үлкен'));d.photo=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.onerror=reject;r.readAsDataURL(f)})}await api('/api/profile','PUT',d);await editProfile();await accountDashboard()})
 }
+
+async function accountDashboard(){
+ const [books,deals]=await Promise.all([api('/api/my-listings'),api('/api/requests')])
+ const metrics=[[books.length,t('книг на полке','сөредегі кітап')],[deals.filter(d=>d.status==='accepted').length,t('обменов в процессе','жүріп жатқан айырбас')],[deals.filter(d=>d.status==='completed').length,t('завершённых обменов','аяқталған айырбас')]]
+ main.insertAdjacentHTML('beforeend','<section class="account-shelf"><div class="metrics">'+metrics.map(([n,label])=>'<div><strong>'+n+'</strong><span>'+label+'</span></div>').join('')+'</div><div class="section-heading"><h2>'+t('Моя книжная полка','Менің кітап сөрелерім')+'</h2>'+link('/publish',labels['/publish'])+'</div>'+cards(books)+'</section>')
+ if(me.role==='admin')main.insertAdjacentHTML('beforeend','<a class="btn" href="/admin">'+t('Управление библиотекой','Кітапхананы басқару')+' ↗</a>')
+}
+async function adminPanel(){
+ main.innerHTML=title(t('Управление библиотекой','Кітапхананы басқару'))
+ if(!me||me.role!=='admin'){main.insertAdjacentHTML('beforeend','<p>'+t('Этот раздел доступен администратору.','Бұл бөлім әкімшіге қолжетімді.')+'</p>'+loginLink());return}
+ const [data,genres]=await Promise.all([api('/api/admin/overview'),api('/api/categories')])
+ main.insertAdjacentHTML('beforeend','<div class="metrics">'+[[data.books,t('книг','кітап')],[data.readers.length,t('читателей','оқырман')],[data.completed,t('завершённых обменов','аяқталған айырбас')]].map(([n,s])=>'<div><strong>'+n+'</strong><span>'+s+'</span></div>').join('')+'</div><section class="panel"><h2>'+t('Жанры каталога','Каталог жанрлары')+'</h2>'+form(field(t('Название нового жанра','Жаңа жанр атауы'),'<input name="name" required maxlength="50">'),t('Добавить жанр','Жанр қосу'))+'<div class="genre-list">'+genres.map(g=>'<div><span>'+esc(g)+'</span><button data-rename="'+esc(g)+'">'+t('Переименовать','Атауын өзгерту')+'</button><button data-remove="'+esc(g)+'">'+t('Удалить','Жою')+'</button></div>').join('')+'</div></section><section class="panel"><h2>'+t('Читатели','Оқырмандар')+'</h2><div class="table-scroll"><table><thead><tr><th>'+t('Имя','Аты')+'</th><th>'+t('Город','Қала')+'</th><th>'+t('Роль','Рөл')+'</th><th>'+t('Рейтинг','Рейтинг')+'</th></tr></thead><tbody>'+data.readers.map(u=>'<tr><td>'+esc(u.name)+'</td><td>'+esc(u.city)+'</td><td>'+esc(u.role==='admin'?t('Администратор','Әкімші'):u.role==='demo'?t('Демо-профиль','Демо-профиль'):t('Читатель','Оқырман'))+'</td><td>'+(u.reviews?'★ '+u.rating.toFixed(1):'—')+'</td></tr>').join('')+'</tbody></table></div></section>')
+ onForm(async data=>{await api('/api/categories','POST',data);await adminPanel()})
+ for(const button of main.querySelectorAll('[data-rename]'))button.onclick=async()=>{const name=prompt(t('Новое название','Жаңа атау'),button.dataset.rename);if(name?.trim()){try{await api('/api/categories/'+encodeURIComponent(button.dataset.rename),'PUT',{name:name.trim()});await adminPanel()}catch(e){notice(e)}}}
+ for(const button of main.querySelectorAll('[data-remove]'))button.onclick=async()=>{if(confirm(t('Удалить жанр?','Жанр жойылсын ба?'))){try{await api('/api/categories/'+encodeURIComponent(button.dataset.remove),'DELETE');await adminPanel()}catch(e){notice(e)}}}
+}
+
 function guide(){
  main.innerHTML=title(labels['/guide'])+'<img class="guidephoto" src="/static/guide-books.jpg" alt="'+t('Книги на полке','Сөредегі кітаптар')+'"><ol class="steps">'+[
  [labels['/publish'],t('Выберите город, загрузите фото своего экземпляра и опишите пометки или повреждения. Укажите желаемые книги по одной на строку.','Қаланы таңдап, кітабыңыздың фотосын жүктеңіз. Белгілер мен ақауларын сипаттап, қалаған атауларды жеке жолдарға жазыңыз.'),'/publish'],
@@ -150,7 +190,8 @@ function guide(){
  [t('Подтвердите получение','Алғаныңызды растаңыз'),t('После встречи каждый участник отдельно нажимает «Я получил(а) книгу». После двух подтверждений обмен завершится, в паспорте появится запись и можно будет оставить отзыв.','Кездесуден кейін әр қатысушы «Кітапты алдым» түймесін басады. Екі растаудан кейін айырбас аяқталып, паспортқа жазба қосылады және пікір қалдыруға болады.'),'/exchanges']
  ].map(([name,body,url])=>'<li><h2>'+link(url,name)+'</h2><p>'+body+'</p></li>').join('')+'</ol>'
 }
-start().catch(notice)
+document.querySelector('footer').innerHTML='<a href="/">'+library+'</a><span>'+t('Истории продолжаются вместе с вами.','Кітап тарихы сізбен жалғасады.')+'</span><a href="/guide">'+labels['/guide']+'</a>'
+start().catch(e=>{notice(e);if(!main.textContent.trim())main.innerHTML=title(t('Не удалось загрузить страницу','Бет жүктелмеді'))+'<p>'+esc(e.message)+'</p><a class="btn" href="/">'+t('На главную','Басты бетке')+'</a>'})
 
 
 

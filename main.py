@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote
 import secrets
 import bcrypt
 import jwt
@@ -34,6 +35,8 @@ def prepare_listing(data):
         try:
             raw=base64.b64decode(encoded,validate=True)
             image=Image.open(io.BytesIO(raw))
+            if len(raw)>5000000:
+                raise ValueError()
             if image.format not in ("JPEG","PNG","WEBP") or image.width*image.height>24000000:
                 raise ValueError()
             image.thumbnail((1200,1200))
@@ -108,7 +111,7 @@ class Proposal(BaseModel):
 
 @app.get("/",include_in_schema=False)
 def home():
-    return FileResponse(ROOT/"static/index.html")
+    return FileResponse(ROOT/"static/index.html",headers={"Cache-Control":"no-cache"})
 
 @app.post("/api/register",status_code=201)
 def register(data:Registration,s=Depends(session)):
@@ -173,20 +176,27 @@ def publish(data:Listing,a=Depends(member),s=Depends(session)):
     return card(b,s)
 
 @app.put("/api/books/{i}")
-def edit(i:int,data:Listing,a=Depends(admin),s=Depends(session)):
+def edit(i:int,data:Listing,a=Depends(member),s=Depends(session)):
     b=find_book(i,s)
+    if a.role!="admin" and b.owner!=a.name:
+        raise HTTPException(403,"Изменять книгу может её владелец")
     if b.status!="available":
         raise HTTPException(409,"Книга участвует в обмене")
     if not s.get(Genre,data.genre):
         raise HTTPException(422,'Выберите жанр из каталога')
-    for k,v in prepare_listing(data).items():
+    values=prepare_listing(data)
+    if not data.photo:
+        values.pop("photo",None)
+    for k,v in values.items():
         setattr(b,k,v)
     s.commit()
     return card(b,s)
 
 @app.delete("/api/books/{i}")
-def remove(i:int,a=Depends(admin),s=Depends(session)):
+def remove(i:int,a=Depends(member),s=Depends(session)):
     b=find_book(i,s)
+    if a.role!="admin" and b.owner!=a.name:
+        raise HTTPException(403,"Удалять книгу может её владелец")
     if b.status!="available":
         raise HTTPException(409,"Книга участвует в обмене")
     b.status="deleted"
@@ -297,7 +307,7 @@ def photograph(i:int,s=Depends(session)):
         raise HTTPException(404)
     return Response(base64.b64decode(photo),media_type="image/jpeg")
 
-for route in ("/catalog","/favorites","/exchanges","/community","/guide","/account","/publish","/books/{book_id}"):
+for route in ("/catalog","/favorites","/exchanges","/community","/guide","/account","/publish","/admin","/books/{book_id}"):
     app.add_api_route(route,home,methods=["GET"],include_in_schema=False)
 
 from sqlalchemy import func
@@ -422,7 +432,7 @@ class ProfileInput(BaseModel):
 @app.get("/api/profile/{name}")
 def profile(name:str,s=Depends(session)):
     p=s.get(ReaderProfile,name)
-    return {"display":p.display if p else name,"avatar":("/api/avatar/"+name) if p and p.avatar else ""}
+    return {"display":p.display if p else name,"avatar":("/api/avatar/"+quote(name,safe="")) if p and p.avatar else ""}
 
 @app.get("/api/avatar/{name}")
 def avatar(name:str,s=Depends(session)):
@@ -473,3 +483,26 @@ def review(i:int,data:ReviewInput,a=Depends(member),s=Depends(session)):
     s.commit()
     return {"saved":True}
 
+
+
+@app.get("/api/catalog-summary")
+def catalog_summary(q:str="",city:str="",genre:str="",language:str="",s=Depends(session)):
+    stmt=select(func.count()).select_from(Book).where(Book.status=="available")
+    if q:
+        stmt=stmt.where(or_(Book.title.contains(q),Book.author.contains(q)))
+    for field,value in [(Book.city,city),(Book.genre,genre),(Book.language,language)]:
+        if value:
+            stmt=stmt.where(field==value)
+    return {"total":s.scalar(stmt)}
+
+@app.get("/api/admin/overview")
+def admin_overview(a=Depends(admin),s=Depends(session)):
+    readers=s.scalars(select(User).order_by(User.name)).all()
+    return {
+        "readers":[{"name":u.name,"city":u.city,"rating":u.rating,"reviews":u.reviews,
+                    "role":(s.get(Account,u.name).role if s.get(Account,u.name) else "demo")}
+                   for u in readers],
+        "books":s.scalar(select(func.count()).select_from(Book).where(Book.status!="deleted")),
+        "exchanges":s.scalar(select(func.count()).select_from(Offer)),
+        "completed":s.scalar(select(func.count()).select_from(Offer).where(Offer.status=="completed"))
+    }
