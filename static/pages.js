@@ -73,6 +73,7 @@ async function detail(){
  if(!me){main.insertAdjacentHTML('beforeend',loginLink());return}
  if(b.owner===me.name||b.status!=='available')return
  main.insertAdjacentHTML('beforeend',form(field(t('Что предложите взамен? Можно несколько названий','Орнына қандай кітаптар ұсынасыз? Бірнеше атау жазуға болады'),'<textarea name="offer" maxlength="180" required>'+esc(b.wanted[0]||'')+'</textarea>')+field(t('Сообщение','Хабарлама'),'<textarea name="message" maxlength="500"></textarea>'),t('Предложить обмен','Айырбас ұсыну')))
+ $('form').insertAdjacentHTML('afterbegin','<p class="muted">'+t('Предложение действует 7 дней. Если ответа не будет, книга вернётся в каталог.','Ұсыныс 7 күн жарамды. Жауап болмаса, кітап каталогқа қайтарылады.')+'</p>')
  onForm(async d=>{await api('/api/books/'+b.id+'/requests','POST',d);location.href='/exchanges'})
 }
 async function exchanges(){
@@ -83,9 +84,9 @@ async function exchanges(){
  main.insertAdjacentHTML('beforeend','<section class="mybooks"><h2>'+t('Мои объявления','Менің хабарландыруларым')+'</h2>'+ (books.length?books.map(b=>'<p>'+link('/books/'+b.id,b.title)+' <small>'+({available:t('В каталоге','Каталогта'),pending:t('В обмене','Айырбас жүріп жатыр'),traded:t('Получена','Алынды')})[b.status]+'</small></p>').join(''):link('/publish',labels['/publish']))+'</section><h2>'+t('Заявки','Өтінімдер')+'</h2>')
  for(const o of rows){
  const owner=o.owner===me.name
- const status={pending:t('Ожидает ответа','Жауап күтілуде'),accepted:t('Передача книг','Кітапты табыстау'),completed:t('Завершён','Аяқталды'),rejected:t('Отклонено','Қабылданбады')}[o.status]
+ const status={expired:t('Срок истёк','Мерзімі аяқталды'),pending:t('Ожидает ответа','Жауап күтілуде'),accepted:t('Передача книг','Кітапты табыстау'),completed:t('Завершён','Аяқталды'),rejected:t('Отклонено','Қабылданбады')}[o.status]
  const receipt=(name,ok)=>'<li>'+esc(name)+' · '+(ok?t('получение подтверждено','алғанын растады'):t('ожидается подтверждение','растау күтілуде'))+'</li>'
- main.insertAdjacentHTML('beforeend','<article class="deal"><header><strong>'+ (owner?t('Входящая заявка','Кіріс өтінім'):t('Исходящая заявка','Шығыс өтінім'))+'</strong><span>'+status+'</span></header><div class="pair"><div><small>'+esc(o.requester)+'</small><h3>'+esc(o.offer)+'</h3></div><b>⇄</b><div><small>'+esc(o.owner)+'</small><h3>'+esc(o.book_title)+'</h3></div></div>'+(o.message?'<blockquote>'+esc(o.message)+'</blockquote>':'')+(['accepted','completed'].includes(o.status)?'<ul>'+receipt(o.owner,o.owner_ok)+receipt(o.requester,o.sender_ok)+'</ul>':'')+(o.status==='accepted'&&!(owner?o.owner_ok:o.sender_ok)?'<button class="primary" data-confirm="'+o.id+'">'+t('Я получил(а) книгу','Кітапты алдым')+'</button>':'')+(owner&&o.status==='pending'?['accepted','rejected'].map((s,i)=>'<button data-id="'+o.id+'" data-state="'+s+'">'+[t('Принять','Қабылдау'),t('Отклонить','Бас тарту')][i]+'</button>').join(' '):'')+(o.status==='completed'?reviewForm(o.id):'')+'</article>')
+ main.insertAdjacentHTML('beforeend','<article class="deal"><header><strong>'+ (owner?t('Входящая заявка','Кіріс өтінім'):t('Исходящая заявка','Шығыс өтінім'))+'</strong><span>'+status+'</span></header><div class="pair"><div><small>'+esc(o.requester)+'</small><h3>'+esc(o.offer)+'</h3></div><b>⇄</b><div><small>'+esc(o.owner)+'</small><h3>'+esc(o.book_title)+'</h3></div></div>'+(o.message?'<blockquote>'+esc(o.message)+'</blockquote>':'')+(['accepted','completed'].includes(o.status)?'<ul>'+receipt(o.owner,o.owner_ok)+receipt(o.requester,o.sender_ok)+'</ul>':'')+(o.status==='accepted'&&!(owner?o.owner_ok:o.sender_ok)?'<button class="primary" data-confirm="'+o.id+'">'+t('Я получил(а) книгу','Кітапты алдым')+'</button>':'')+(owner&&o.status==='pending'?['accepted','rejected'].map((s,i)=>'<button data-id="'+o.id+'" data-state="'+s+'">'+[t('Принять','Қабылдау'),t('Отклонить','Бас тарту')][i]+'</button>').join(' '):'')+'<div class="actions">'+link('/exchanges/'+o.id,t('Переписка и помощь','Хат алмасу және көмек'))+'</div>'+(o.status==='completed'?reviewForm(o.id):'')+'</article>')
  }
  if(!rows.length)main.insertAdjacentHTML('beforeend','<p>'+t('Пока нет заявок','Әзірге өтінім жоқ')+'</p>')
  main.onclick=async e=>{
@@ -118,14 +119,18 @@ async function start(){
  if(sessionStorage.token){try{me=await api('/api/me')}catch(error){if(error.status===401)delete sessionStorage.token;else throw error}}
  if(me?.role==='admin')$('nav').insertAdjacentHTML('beforeend',link('/admin',t('Управление','Басқару')))
  document.querySelector('nav a[href="'+location.pathname+'"]')?.setAttribute('aria-current','page')
+ if(me){await notificationBadge();setInterval(()=>notificationBadge().catch(()=>{}),30000)}
  const path=location.pathname
+ if(path.startsWith('/exchanges/')){await exchangeRoom();return}
+ if(path==='/notifications'){await notificationsPage();return}
  if(path==='/community'){location.replace('/#community');return}
  if(path.startsWith('/books/')){await detail();await readerReviews();await passport();return}
  if(path==='/favorites'){main.innerHTML=title(labels[path]);const rows=await Promise.all([...fav].map(id=>api('/api/books/'+id).catch(()=>null)));main.insertAdjacentHTML('beforeend',cards(rows.filter(Boolean))+(rows.some(Boolean)?'':t('Сохраните книгу на её странице','Кітапты өз бетінен сақтаңыз')));return}
  const handler={'/account':account,'/publish':publish,'/exchanges':exchanges,'/catalog':catalog,'/admin':adminPanel}[path]
  if(handler){await handler();if(path==='/exchanges'&&me)await showMatches();return}
  if(path==='/guide'){guide();return}
- main.innerHTML='<section class="hero"><div class="hero-copy"><p class="eyebrow">'+t('Книжное сообщество Казахстана','Қазақстанның кітап қауымдастығы')+'</p><h1>'+t('У каждой книги<br>есть продолжение.','Әр кітаптың<br>жалғасы бар.')+'</h1><p>'+t('Отпустите прочитанную историю — и найдите ту, которую давно искали. Обменивайтесь книгами с читателями рядом.','Оқылған кітапты бөлісіп, көптен іздеген шығармаңызды табыңыз. Жақын маңдағы оқырмандармен кітап алмасыңыз.')+'</p><div class="actions"><a class="btn" href="/catalog">'+t('Найти книгу','Кітап іздеу')+' ↗</a>'+link('/publish',t('Добавить свою','Өз кітабымды қосу'))+'</div></div><div class="hero-photo" role="img" aria-label="'+t('Читатель с книгой','Кітап оқып отырған оқырман')+'"></div></section><section class="intro-row"><h2>'+t('Прочитано вами.<br>Открыто для других.','Сіз оқыдыңыз.<br>Өзгелерге ұсыныңыз.')+'</h2><p>'+t('Выберите экземпляр, предложите обмен и подтвердите получение вместе с владельцем. Отзывы и паспорт книги помогут узнать её историю.','Дананы таңдап, айырбас ұсынып, иесімен бірге алғаныңызды растаңыз. Пікірлер мен кітап паспорты оның тарихын көрсетеді.')+'</p></section><div class="section-heading"><h2>'+t('На полке сообщества','Қауымдастық сөресінде')+'</h2>'+link('/catalog',t('Весь каталог ↗','Барлық кітаптар ↗'))+'</div>'+cards(await api('/api/books?limit=4'))
+ main.innerHTML='<section class="hero"><div class="hero-copy"><p class="eyebrow">'+t('Книжное сообщество Казахстана','Қазақстанның кітап қауымдастығы')+'</p><h1>'+t('У каждой книги<br>есть продолжение.','Әр кітаптың<br>жалғасы бар.')+'</h1><p>'+t('Отпустите прочитанную историю — и найдите ту, которую давно искали. Обменивайтесь книгами с читателями рядом.','Оқылған кітапты бөлісіп, көптен іздеген шығармаңызды табыңыз. Жақын маңдағы оқырмандармен кітап алмасыңыз.')+'</p><div class="actions"><a class="btn" href="/catalog">'+t('Найти книгу','Кітап іздеу')+'</a>'+link('/publish',t('Добавить свою','Өз кітабымды қосу'))+'</div></div><div class="hero-photo" role="img" aria-label="'+t('Книги сообщества','Қауымдастық кітаптары')+'"><div class="hero-books"></div><span class="hero-sticker">'+t('Новая история начинается с обмена','Жаңа оқиға айырбастан басталады')+'</span></div></section><section class="intro-row"><h2>'+t('Прочитано вами.<br>Открыто для других.','Сіз оқыдыңыз.<br>Өзгелерге ұсыныңыз.')+'</h2><p>'+t('Выберите экземпляр, предложите обмен и подтвердите получение вместе с владельцем. Отзывы и паспорт книги помогут узнать её историю.','Дананы таңдап, айырбас ұсынып, иесімен бірге алғаныңызды растаңыз. Пікірлер мен кітап паспорты оның тарихын көрсетеді.')+'</p></section><div class="section-heading"><h2>'+t('На полке сообщества','Қауымдастық сөресінде')+'</h2>'+link('/catalog',t('Весь каталог','Барлық кітаптар'))+'</div>'+cards(await api('/api/books?limit=4'))
+ const featured=await api('/api/books?limit=3');if($('.hero-books'))$('.hero-books').innerHTML=featured.map(cover).join('')
  await community();if(location.hash==='#community')document.getElementById('community').scrollIntoView()
 }
 async function showMatches(){
@@ -170,7 +175,7 @@ async function accountDashboard(){
  const [books,deals]=await Promise.all([api('/api/my-listings'),api('/api/requests')])
  const metrics=[[books.length,t('книг на полке','сөредегі кітап')],[deals.filter(d=>d.status==='accepted').length,t('обменов в процессе','жүріп жатқан айырбас')],[deals.filter(d=>d.status==='completed').length,t('завершённых обменов','аяқталған айырбас')]]
  main.insertAdjacentHTML('beforeend','<section class="account-shelf"><div class="metrics">'+metrics.map(([n,label])=>'<div><strong>'+n+'</strong><span>'+label+'</span></div>').join('')+'</div><div class="section-heading"><h2>'+t('Моя книжная полка','Менің кітап сөрелерім')+'</h2>'+link('/publish',labels['/publish'])+'</div>'+cards(books)+'</section>')
- if(me.role==='admin')main.insertAdjacentHTML('beforeend','<a class="btn" href="/admin">'+t('Управление библиотекой','Кітапхананы басқару')+' ↗</a>')
+ if(me.role==='admin')main.insertAdjacentHTML('beforeend','<a class="btn" href="/admin">'+t('Управление библиотекой','Кітапхананы басқару')+'</a>')
 }
 async function adminPanel(){
  main.innerHTML=title(t('Управление библиотекой','Кітапхананы басқару'))
@@ -180,6 +185,50 @@ async function adminPanel(){
  onForm(async data=>{await api('/api/categories','POST',data);await adminPanel()})
  for(const button of main.querySelectorAll('[data-rename]'))button.onclick=async()=>{const name=prompt(t('Новое название','Жаңа атау'),button.dataset.rename);if(name?.trim()){try{await api('/api/categories/'+encodeURIComponent(button.dataset.rename),'PUT',{name:name.trim()});await adminPanel()}catch(e){notice(e)}}}
  for(const button of main.querySelectorAll('[data-remove]'))button.onclick=async()=>{if(confirm(t('Удалить жанр?','Жанр жойылсын ба?'))){try{await api('/api/categories/'+encodeURIComponent(button.dataset.remove),'DELETE');await adminPanel()}catch(e){notice(e)}}}
+ await adminExchanges()
+ await moderationPanel()
+}
+
+
+let exchangeRefreshTimer
+async function adminExchanges(){
+ clearTimeout(exchangeRefreshTimer)
+ let panel=$('#live-exchanges')
+ if(!panel){
+  panel=document.createElement('section')
+  panel.id='live-exchanges'
+  panel.className='panel'
+  main.insertBefore(panel,main.querySelector('.panel'))
+ }
+ try{
+  const rows=await api('/api/admin/exchanges')
+  const state={pending:t('Ожидает ответа','Жауап күтілуде'),accepted:t('Передача книг','Кітапты табыстау')}
+  const receipt=ok=>ok?t('Получение подтверждено','Алғанын растады'):t('Ожидает подтверждения','Растау күтілуде')
+  panel.innerHTML='<div class="section-heading"><h2>'+t('Текущие обмены','Ағымдағы айырбастар')+'</h2><button id="refresh-exchanges">'+t('Обновить','Жаңарту')+'</button></div><p class="result-count">'+t('Обновляется каждые 15 секунд','Әр 15 секунд сайын жаңартылады')+' · '+rows.length+'</p>'+
+   (rows.length?rows.map(o=>'<article class="deal"><header><strong>№ '+o.id+'</strong><span>'+state[o.status]+'</span></header><div class="pair"><div><small>'+esc(o.requester)+'</small><h3>'+esc(o.offer)+'</h3></div><b>⇄</b><div><small>'+esc(o.owner)+'</small><h3>'+link('/books/'+o.book_id,o.book_title)+'</h3></div></div>'+(o.status==='accepted'?'<ul><li>'+esc(o.requester)+' · '+receipt(o.sender_ok)+'</li><li>'+esc(o.owner)+' · '+receipt(o.owner_ok)+'</li></ul>':'')+'<p>'+link('/exchanges/'+o.id,t('Открыть переписку и споры','Хаттар мен дауларды ашу'))+'</p><details><summary>'+t('Вмешательство администратора','Әкімшінің араласуы')+'</summary><form data-cancel-exchange="'+o.id+'"><label>'+t('Причина отмены','Бас тарту себебі')+'<textarea name="reason" required minlength="3" maxlength="500"></textarea></label><button type="submit">'+t('Отменить обмен и освободить книги','Айырбастан бас тартып, кітаптарды босату')+'</button></form></details></article>').join(''):'<p>'+t('Сейчас нет активных обменов.','Қазір белсенді айырбас жоқ.')+'</p>')
+  $('#refresh-exchanges').onclick=()=>adminExchanges()
+  for(const form of panel.querySelectorAll('[data-cancel-exchange]'))form.onsubmit=async event=>{
+   event.preventDefault()
+   clearTimeout(exchangeRefreshTimer)
+   const button=event.submitter
+   if(button.disabled)return
+   const reason=form.elements.reason.value.trim()
+   if(reason.length<3){notice(Error(t('Укажите причину отмены','Бас тарту себебін көрсетіңіз')));return}
+   if(!confirm(t('Отменить обмен? Книги снова станут доступны в каталоге.','Айырбастан бас тартылсын ба? Кітаптар каталогқа қайтарылады.')))return
+   button.disabled=true
+   try{
+    await api('/api/admin/exchanges/'+form.dataset.cancelExchange+'/cancel','POST',{reason})
+    await adminExchanges()
+    notice(Error(t('Обмен отменён. Причина сохранена в истории участников.','Айырбастан бас тартылды. Себеп қатысушылардың тарихында сақталды.')))
+   }catch(error){notice(error);button.disabled=false}
+  }
+  panel.oninput=()=>clearTimeout(exchangeRefreshTimer)
+  panel.ontoggle=event=>{if(event.target.open)clearTimeout(exchangeRefreshTimer)}
+
+ }catch(error){
+  panel.innerHTML='<h2>'+t('Текущие обмены','Ағымдағы айырбастар')+'</h2><p>'+esc(error.message)+'</p>'
+ }
+ if(location.pathname==='/admin'&&panel.isConnected)exchangeRefreshTimer=setTimeout(()=>{if(!panel.querySelector('details[open]'))adminExchanges()},15000)
 }
 
 function guide(){
@@ -187,6 +236,8 @@ function guide(){
  [labels['/publish'],t('Выберите город, загрузите фото своего экземпляра и опишите пометки или повреждения. Укажите желаемые книги по одной на строку.','Қаланы таңдап, кітабыңыздың фотосын жүктеңіз. Белгілер мен ақауларын сипаттап, қалаған атауларды жеке жолдарға жазыңыз.'),'/publish'],
  [labels['/catalog'],t('Откройте карточку и прочитайте отзывы о владельце. В поле предложения укажите свою книгу. В сообщении спросите о состоянии или предложите место встречи. Отправьте заявку — её увидит владелец.','Кітап бетін ашып, иесі туралы пікірлерді оқыңыз. Өз кітабыңызды ұсыныңыз. Хабарламада күйін сұраңыз немесе кездесу орнын көрсетіңіз. Өтінімді кітап иесі көреді.'),'/catalog'],
  [labels['/exchanges'],t('Во входящей заявке проверьте обе книги и сообщение. Примите или отклоните предложение. Для взаимного совпадения обе книги резервируются вместе.','Кіріс өтінімдегі екі кітап пен хабарламаны тексеріңіз. Ұсынысты қабылдаңыз немесе одан бас тартыңыз. Өзара сәйкестікте екі кітап қатар сақталады.'),'/exchanges'],
+ [t('Обсудите встречу','Кездесуді талқылаңыз'),t('Откройте «Переписка и помощь» в своей заявке. Здесь можно обсудить состояние книги, время и место встречи. Новые сообщения появятся в уведомлениях. На ответ по предложению даётся 7 дней.','Өтінімдегі «Хат алмасу және көмек» бөлімін ашыңыз. Кітаптың күйін, кездесу уақыты мен орнын келісіңіз. Жаңа хаттар хабарландыруларда көрсетіледі. Ұсынысқа жауап беру мерзімі — 7 күн.'),'/exchanges'],
+ [t('Если возникла проблема','Мәселе туындаса'),t('В принятом или завершённом обмене откройте спор и опишите проблему. До решения администратора получение подтвердить нельзя. Оба участника могут дать объяснения в переписке. Администратор запишет решение; завершённую передачу книг он не откатывает.','Қабылданған немесе аяқталған айырбаста дау ашып, мәселені сипаттаңыз. Әкімші шешіміне дейін алуды растау тоқтатылады. Екі тарап хатта түсініктеме бере алады. Әкімші шешімді жазады, аяқталған табыстауды кері қайтармайды.'),'/exchanges'],
  [t('Подтвердите получение','Алғаныңызды растаңыз'),t('После встречи каждый участник отдельно нажимает «Я получил(а) книгу». После двух подтверждений обмен завершится, в паспорте появится запись и можно будет оставить отзыв.','Кездесуден кейін әр қатысушы «Кітапты алдым» түймесін басады. Екі растаудан кейін айырбас аяқталып, паспортқа жазба қосылады және пікір қалдыруға болады.'),'/exchanges']
  ].map(([name,body,url])=>'<li><h2>'+link(url,name)+'</h2><p>'+body+'</p></li>').join('')+'</ol>'
 }

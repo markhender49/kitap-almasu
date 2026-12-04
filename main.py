@@ -168,6 +168,7 @@ def detail(i:int,s=Depends(session)):
 
 @app.post("/api/books",status_code=201)
 def publish(data:Listing,a=Depends(member),s=Depends(session)):
+    exchange_allowed(s,a)
     if not s.get(Genre,data.genre):
         raise HTTPException(422,'Выберите жанр из каталога')
     b=Book(**prepare_listing(data),owner=a.name,status="available",cover="")
@@ -205,6 +206,7 @@ def remove(i:int,a=Depends(member),s=Depends(session)):
 
 @app.post("/api/books/{i}/requests",status_code=201)
 def propose(i:int,data:Proposal,a=Depends(member),s=Depends(session)):
+    exchange_allowed(s,a)
     result=s.execute(update(Book).where(Book.id==i,Book.status=="available",Book.owner!=a.name).values(status="pending"))
     if not result.rowcount:
         raise HTTPException(409,"Выберите доступную книгу другого участника")
@@ -219,7 +221,8 @@ def propose(i:int,data:Proposal,a=Depends(member),s=Depends(session)):
     s.add(item)
     s.flush()
     s.add(Transfer(id=item.id,other=data.offered_id,receiver=s.get(Book,i).owner))
-    s.add(item)
+    s.flush()
+    exchange_event(s,item.id,"proposal",actor=a.name)
     s.commit()
     return {"id":item.id}
 
@@ -241,6 +244,7 @@ def decide(i:int,status:str=Query(pattern="^(accepted|rejected)$"),a=Depends(mem
         s.add(transfer)
     for book_id in filter(None,[o.book_id,transfer.other]):
         s.get(Book,book_id).status="pending" if status=="accepted" else "available"
+    exchange_event(s,i,status,actor=a.name)
     s.commit()
     return {"status":status}
 class GenreName(BaseModel):
@@ -358,8 +362,11 @@ def confirm(i:int,a=Depends(member),s=Depends(session)):
     offer=s.get(Offer,i)
     if not offer or not transfer or a.name not in (transfer.receiver,offer.requester):
         raise HTTPException(403)
+    exchange_no_dispute(s,i)
     if offer.status!="accepted":
         raise HTTPException(409)
+    if (a.name==transfer.receiver and transfer.owner_ok) or (a.name!=transfer.receiver and transfer.sender_ok):
+        return {"status":offer.status}
     if a.name==transfer.receiver:
         transfer.owner_ok=True
     else:
@@ -373,11 +380,13 @@ def confirm(i:int,a=Depends(member),s=Depends(session)):
                 s.add(Journey(book_id=book_id,origin=book.city,city=city,date=datetime.now(timezone.utc).date().isoformat()))
                 book.owner,book.city,book.status,book.wanted=name,city,"traded","[]"
         offer.status="completed"
+    exchange_event(s,i,"completed" if offer.status=="completed" else "confirmation",actor=a.name)
     s.commit()
     return {"status":offer.status}
 
 @app.post("/api/books/{i}/relist")
 def relist(i:int,a=Depends(member),s=Depends(session)):
+    exchange_allowed(s,a)
     b=find_book(i,s)
     if b.owner!=a.name or b.status!="traded" or not s.scalar(select(Journey.id).where(Journey.book_id==i)):
         raise HTTPException(403)
@@ -506,3 +515,61 @@ def admin_overview(a=Depends(admin),s=Depends(session)):
         "exchanges":s.scalar(select(func.count()).select_from(Offer)),
         "completed":s.scalar(select(func.count()).select_from(Offer).where(Offer.status=="completed"))
     }
+
+
+@app.get("/api/admin/exchanges")
+def active_exchanges(a=Depends(admin),s=Depends(session)):
+    stmt=(select(Offer,Book,Transfer).join(Book,Offer.book_id==Book.id)
+          .outerjoin(Transfer,Transfer.id==Offer.id)
+          .where(Offer.status.in_(["pending","accepted"])).order_by(Offer.id.desc()))
+    rows=[]
+    for offer,book,transfer in s.execute(stmt):
+        rows.append({
+            "id":offer.id,"book_id":book.id,"book_title":book.title,
+            "offer":offer.offer,"requester":offer.requester,
+            "owner":transfer.receiver if transfer else book.owner,
+            "status":offer.status,"owner_ok":bool(transfer and transfer.owner_ok),
+            "sender_ok":bool(transfer and transfer.sender_ok)
+        })
+    return rows
+
+
+class AdminCancellation(BaseModel):
+    reason: str = Field(min_length=3,max_length=500)
+
+@app.post("/api/admin/exchanges/{i}/cancel")
+def cancel_exchange(i:int,data:AdminCancellation,a=Depends(admin),s=Depends(session)):
+    from sqlalchemy import text
+    reason=data.reason.strip()
+    if len(reason)<3:
+        raise HTTPException(422,"Укажите причину отмены")
+    # Use the same lock as receipt confirmation to serialize competing decisions.
+    s.execute(text("UPDATE transfers SET id=id WHERE id=:id"),{"id":i})
+    offer=s.get(Offer,i)
+    if not offer:
+        raise HTTPException(404,"Обмен не найден")
+    if offer.status not in ("pending","accepted"):
+        raise HTTPException(409,"Этот обмен уже завершён или отменён")
+    transfer=s.get(Transfer,i)
+    ids=[offer.book_id]
+    if transfer and transfer.other:
+        ids.append(transfer.other)
+    for book_id in ids:
+        book=s.get(Book,book_id)
+        if not book or book.status!="pending":
+            raise HTTPException(409,"Состояние книги изменилось. Обновите список")
+        book.status="available"
+    offer.status="rejected"
+    stamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    note=f"Отмена администратором {a.name} ({stamp}). Причина: {reason}"
+    offer.message="\n\n".join(filter(None,[offer.message,note]))
+    exchange_event(s,i,"cancel",reason,actor=a.name)
+    s.commit()
+    return {"id":i,"status":offer.status}
+
+
+from exchange_tools import install
+exchange_event, exchange_allowed, exchange_no_dispute, expire_proposals = install(
+    app, engine, Book, Offer, Transfer, Account, member, admin, session)
+for route in ("/notifications", "/exchanges/{exchange_id}"):
+    app.add_api_route(route,home,methods=["GET"],include_in_schema=False)
