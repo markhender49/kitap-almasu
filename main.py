@@ -48,6 +48,8 @@ def prepare_listing(data):
     return values
 with connect() as db:
     db.execute("CREATE TABLE IF NOT EXISTS accounts(name TEXT PRIMARY KEY, hash TEXT NOT NULL, role TEXT NOT NULL)")
+from demo_setup import ensure_demo_accounts
+ensure_demo_accounts(ROOT, DB)
 engine = create_engine("sqlite:///" + str(DB))
 base = automap_base()
 base.prepare(autoload_with=engine)

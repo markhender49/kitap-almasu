@@ -13,7 +13,7 @@ class ExchangeWorkflow(unittest.TestCase):
     def setUpClass(cls):
         cls.folder = tempfile.mkdtemp(prefix='library-test-')
         source = Path(__file__).parent
-        for name in ('main.py', 'seed.py', 'exchange_tools.py'):
+        for name in ('main.py', 'seed.py', 'exchange_tools.py', 'demo_setup.py', 'demo_accounts.json'):
             shutil.copy(source / name, cls.folder)
         Path(cls.folder, 'static').mkdir()
         sys.path.insert(0, cls.folder)
@@ -53,6 +53,28 @@ class ExchangeWorkflow(unittest.TestCase):
         r=self.call('POST',f'/api/books/{book}/requests',json={'offer':'My book'})
         self.assertEqual(r.status_code,201,r.text)
         return r.json()['id'],book
+
+    def test_00_public_demo_logins_and_existing_password_preservation(self):
+        import json
+        demos=json.loads(Path(self.folder,'demo_accounts.json').read_text(encoding='utf-8'))
+        for demo in demos:
+            result=self.client.post('/api/token',data={'username':demo['name'],'password':demo['password']})
+            self.assertEqual(result.status_code,200,result.text)
+            headers={'Authorization':'Bearer '+result.json()['access_token']}
+            self.assertEqual(self.client.get('/api/me',headers=headers).json()['role'],demo['role'])
+        name=demos[0]['name']
+        with self.m.Session(self.m.engine) as s:
+            account=s.get(self.m.Account,name)
+            original=account.hash
+            account.hash=self.m.bcrypt.hashpw(b'changed-demo-password',self.m.bcrypt.gensalt()).decode()
+            changed=account.hash
+            s.commit()
+        self.m.ensure_demo_accounts(Path(self.folder),Path(self.folder,'kitap_almasu.db'))
+        with self.m.Session(self.m.engine) as s:
+            account=s.get(self.m.Account,name)
+            self.assertEqual(account.hash,changed)
+            account.hash=original
+            s.commit()
 
     def test_01_private_messages_and_notifications(self):
         i,_=self.proposal()

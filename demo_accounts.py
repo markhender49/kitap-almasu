@@ -1,10 +1,11 @@
-import secrets
-from main import Account, User, Session, engine, bcrypt, ROOT
-path=ROOT/"demo-access.txt"
-with Session(engine) as session, path.open("a",encoding="utf-8") as out:
-    for name, role in [("Айдана","reader"),("София","reader"),("Нұрлан","admin")]:
-        if session.get(User,name) and not session.get(Account,name):
-            password=secrets.token_urlsafe(12)
-            session.add(Account(name=name,role=role,hash=bcrypt.hashpw(password.encode(),bcrypt.gensalt()).decode()))
-            out.write(f"{name} | {role} | {password}\n")
-    session.commit()
+"""Create missing demo accounts and print their documented credentials."""
+import json
+from main import Account, Session, engine, bcrypt, ROOT
+
+with Session(engine) as session:
+    for demo in json.loads((ROOT / 'demo_accounts.json').read_text(encoding='utf-8')):
+        account = session.get(Account, demo['name'])
+        if account and bcrypt.checkpw(demo['password'].encode(), account.hash.encode()):
+            print(f"{demo['name']} | {account.role} | {demo['password']}")
+        else:
+            print(f"{demo['name']} | existing credentials preserved; demo password is not active")
